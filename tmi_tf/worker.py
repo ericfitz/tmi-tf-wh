@@ -26,7 +26,7 @@ from tmi_tf.invocation import (
     read_state,
     record_run_id,
 )
-from tmi_tf.job import Job
+from tmi_tf.job import Job, child_job_id
 from tmi_tf.llm_profiles import ProfileError, resolve_key, select_profile
 from tmi_tf.providers import QueueMessage, QueueProvider
 from tmi_tf.repo_analyzer import repository_name
@@ -318,7 +318,7 @@ class WorkerPool:
         )
         children = [
             Job(
-                job_id=f"{job.job_id}:{t.environment or 'all'}",
+                job_id=child_job_id(job.job_id, t.repo_id, t.environment),
                 threat_model_id=job.threat_model_id,
                 event_type=job.event_type,
                 enqueued_at=now,

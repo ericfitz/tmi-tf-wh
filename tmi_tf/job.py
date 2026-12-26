@@ -1,8 +1,25 @@
 """Job dataclass for webhook-triggered analysis jobs."""
 
+import hashlib
+import re
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+
+_CHILD_NAME_MAX = 64
+
+
+def child_job_id(parent_id: str, repo_id: str, environment: str) -> str:
+    """Id of the job for one environment ("" = whole repo) of one repository.
+
+    "<parent>:<environment>-<hash>". The hash covers the repository and the
+    exact environment name, so siblings never share an id, or a status-note key
+    derived from it (#116). The readable part is reduced to `[a-zA-Z0-9_-]`: an
+    environment name can be a relative path, and job ids name temp directories.
+    """
+    name = re.sub(r"[^a-zA-Z0-9_-]", "_", environment or "all")[:_CHILD_NAME_MAX]
+    digest = hashlib.sha256(f"{repo_id}\0{environment}".encode()).hexdigest()[:12]
+    return f"{parent_id}:{name}-{digest}"
 
 
 @dataclass
@@ -31,7 +48,7 @@ class Job:
 
     @property
     def invocation_key(self) -> str:
-        """Parent job id: children are "<parent>:<env>"."""
+        """Parent job id: children are "<parent>:<suffix>" (`child_job_id`)."""
         return self.job_id.rsplit(":", 1)[0] if self.is_child else self.job_id
 
     def to_queue_message(self) -> dict:

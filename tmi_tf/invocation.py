@@ -83,9 +83,9 @@ def child_key(job_id: str) -> str:
 def run_key(job_id: str, repo: str = "") -> str:
     """Collision-free metadata key for one job's run record.
 
-    Sibling child jobs can share a job id (same environment name in two
-    repositories, or "all"), so the repository is part of the identity. A hash
-    keeps the key inside TMI's key alphabet and length whatever the ids hold.
+    The repository is part of the identity because jobs queued before #116 can
+    share a job id across repositories. A hash keeps the key inside TMI's key
+    alphabet and length whatever the ids hold.
     """
     digest = hashlib.sha256(f"{job_id}\0{repo}".encode()).hexdigest()[:32]
     return RUN_PREFIX + digest
@@ -217,7 +217,7 @@ def record_run_id(
     the one already recorded when the job's start is processed twice (nothing
     is written then, so a job is listed exactly once), else ``run_id``. A job
     that does not belong to the note's invocation is not recorded. A job is
-    identified by its id and repository (``repo``), since siblings can share an id.
+    identified by its id and repository (``repo``), see ``run_key``.
     """
     note_id = _note_id(tmi, threat_model_id)
     if note_id is None:

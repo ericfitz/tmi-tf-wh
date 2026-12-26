@@ -7,13 +7,14 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from unittest.mock import ANY, MagicMock, patch
 
+import pytest  # pyright: ignore[reportMissingImports] # ty:ignore[unresolved-import]
 from test_invocation import FakeTMI
 
 from tmi_tf import invocation as inv
 from tmi_tf.analyzer import AnalysisResult, FanoutTarget
 from tmi_tf.config import Config
 from tmi_tf.invocation import InvocationState
-from tmi_tf.job import Job
+from tmi_tf.job import Job, child_job_id
 from tmi_tf.llm_profiles import LLMProfile
 from tmi_tf.providers.memory import MemoryQueueProvider
 from tmi_tf.tmi_client_wrapper import STATUS_NOTE_NAME, AnalysisAborted
@@ -105,6 +106,11 @@ def _child(job_id, siblings, **kw):
     )
 
 
+AWS_ID = child_job_id("p1", "r1", "aws")
+AWS_PUBLIC_ID = child_job_id("p1", "r1", "aws-public")
+GCP_PUBLIC_ID = child_job_id("p1", "r1", "gcp-public")
+
+
 class TestFanout:
     def test_parent_enqueues_children_and_completes(self):
         pool, queue = _pool()
@@ -140,7 +146,7 @@ class TestFanout:
         )
         assert all(b["callback_url"] == "https://cb" for b in bodies)
         assert all(
-            sorted(b["siblings"]) == ["p1:aws-public", "p1:gcp-public"] for b in bodies
+            sorted(b["siblings"]) == [AWS_PUBLIC_ID, GCP_PUBLIC_ID] for b in bodies
         )
         assert all(b["deadline"] for b in bodies)
         assert all(b["invocation_id"] == "inv1" for b in bodies)
@@ -153,8 +159,40 @@ class TestFanout:
         open_inv.assert_called_once()
         args = open_inv.call_args.args
         assert args[1:3] == ("tm1", "p1")
-        assert sorted(args[3]) == ["p1:aws-public", "p1:gcp-public"]
+        assert sorted(args[3]) == [AWS_PUBLIC_ID, GCP_PUBLIC_ID]
         mark.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "targets",
+        [
+            [FanoutTarget("r1", "u", ""), FanoutTarget("r2", "u", "")],
+            [FanoutTarget("r1", "u", "prod"), FanoutTarget("r2", "u", "prod")],
+            [FanoutTarget("r1", "u", "a/prod"), FanoutTarget("r1", "u", "a_prod")],
+        ],
+        ids=["no-environments", "same-name", "same-key"],
+    )
+    def test_invocation_stays_open_until_every_child_reports(self, targets):
+        """#116: siblings must not share a job id or a status-note key."""
+        pool, queue = _pool()
+        tmi = FakeTMI()
+        tmi.update_status_note = MagicMock()  # pyright: ignore[reportAttributeAccessIssue]
+        with (
+            patch("tmi_tf.worker.TMIClient.create_authenticated", return_value=tmi),
+            patch("tmi_tf.worker.resolve_fanout_targets", return_value=targets),
+            patch("tmi_tf.worker.AddonCallback"),
+        ):
+            asyncio.run(pool._run_job(_job(scope="all"), receipt="rc"))
+            jobs = [
+                Job.from_queue_message(m.body) for m in queue.consume(max_messages=10)
+            ]
+            assert len(jobs) == 2
+            assert all(j.invocation_key == "p1" for j in jobs)
+            # Job ids name temporary directories, so a path must not leak in.
+            assert not any("/" in j.job_id for j in jobs)
+            asyncio.run(pool._finish_child(jobs[0], "success"))
+            assert inv.read_state(tmi, "tm1").open
+            asyncio.run(pool._finish_child(jobs[1], "success"))
+            assert not inv.read_state(tmi, "tm1").open
 
     def test_parent_publish_failure_continues_and_completes(self):
         pool, queue = _pool()
@@ -190,7 +228,7 @@ class TestFanout:
             "in_progress", "enqueued 1 of 2 environment jobs"
         )
         open_inv.assert_called_once()
-        mark.assert_any_call(ANY, "tm1", "p1:aws-public", "failed")
+        mark.assert_any_call(ANY, "tm1", AWS_PUBLIC_ID, "failed")
 
     def test_parent_closes_invocation_when_all_enqueues_fail(self):
         pool, queue = _pool()
@@ -214,10 +252,10 @@ class TestFanout:
         close.assert_called_once_with(
             ANY,
             "tm1",
-            "Invocation complete: 0 succeeded, 2 failed (p1:aws-public, p1:gcp-public)",
+            f"Invocation complete: 0 succeeded, 2 failed ({AWS_PUBLIC_ID}, {GCP_PUBLIC_ID})",
         )
         cb_cls.return_value.send_status.assert_any_call(
-            "failed", "0 succeeded, 2 failed (p1:aws-public, p1:gcp-public)"
+            "failed", f"0 succeeded, 2 failed ({AWS_PUBLIC_ID}, {GCP_PUBLIC_ID})"
         )
         assert "tm1" not in pool._watchdogs
 
@@ -674,7 +712,7 @@ class TestWatchdog:
         ):
             asyncio.run(pool._run_job(_job(scope="all"), receipt="rc"))
         arm.assert_called_once()
-        assert arm.call_args.args[:3] == ("tm1", "p1", ["p1:aws"])
+        assert arm.call_args.args[:3] == ("tm1", "p1", [AWS_ID])
 
 
 class TestAbort:
@@ -925,14 +963,14 @@ class TestAbort:
             patch("tmi_tf.worker.run_analysis") as run,
             patch(
                 "tmi_tf.worker.mark_child",
-                return_value=InvocationState("p1", False, None, {"p1:aws": "aborted"}),
+                return_value=InvocationState("p1", False, None, {AWS_ID: "aborted"}),
             ) as mark,
             patch("tmi_tf.worker.close_invocation") as close2,
         ):
             msg = queue.consume(max_messages=1)[0]
             asyncio.run(pool._handle_message(msg))
         run.assert_not_called()
-        mark.assert_called_once_with(ANY, "tm1", "p1:aws", "aborted")
+        mark.assert_called_once_with(ANY, "tm1", AWS_ID, "aborted")
         close2.assert_not_called()
 
     def test_dropped_if_cancelled_while_waiting_for_semaphore(self):
