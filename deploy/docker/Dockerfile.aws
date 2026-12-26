@@ -39,7 +39,26 @@ COPY tmi_tf/ tmi_tf/
 
 RUN python3 -m pip install --no-cache-dir --prefix=/install '.[jev]'
 
-# Stage 2: Runtime
+# Stage 2: terraform, compiled here because the released 1.17.3 binary carries
+# fixable high findings (GO-2026-7037, -7051, -7052) in Go and golang.org/x/net.
+# Go back to `COPY --from=hashicorp/terraform` once a release passes the grype
+# gate in scripts/push-aws.sh. The Go image floats so that rebuilds get fixes.
+FROM --platform=$BUILDPLATFORM cgr.dev/chainguard/go:latest AS terraform
+
+ARG TARGETOS
+ARG TARGETARCH
+ARG TERRAFORM_VERSION=1.17.3
+# Commit of the v${TERRAFORM_VERSION} tag; the build stops if the tag moved.
+ARG TERRAFORM_SHA=ae1d170d0a48b0b5f70666c43d6d190c9ca49b55
+
+WORKDIR /src
+RUN git clone -q --depth 1 --branch "v${TERRAFORM_VERSION}" https://github.com/hashicorp/terraform.git . && \
+    test "$(git rev-parse HEAD)" = "${TERRAFORM_SHA}"
+RUN go get golang.org/x/net@v0.64.0 github.com/hashicorp/go-getter@v1.8.10
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath \
+        -ldflags "-s -w -X github.com/hashicorp/terraform/version.dev=no" -o /terraform .
+
+# Stage 3: Runtime
 FROM public.ecr.aws/amazonlinux/amazonlinux:2023
 
 LABEL maintainer="TMI Security Team"
@@ -65,7 +84,7 @@ RUN groupadd -r tmi-tf && \
 
 COPY --from=builder /install /usr/local
 COPY --from=builder /opt/tmi-client /opt/tmi-client
-COPY --from=hashicorp/terraform:1.17 /bin/terraform /usr/local/bin/terraform
+COPY --from=terraform /terraform /usr/local/bin/terraform
 COPY prompts/ /opt/tmi-tf/prompts/
 ENV PROMPTS_DIR=/opt/tmi-tf/prompts
 COPY llm-profiles.yaml /opt/tmi-tf/llm-profiles.yaml
