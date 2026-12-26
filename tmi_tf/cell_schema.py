@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import unicodedata
 from collections.abc import Iterable
 from functools import cache
 from pathlib import Path
@@ -35,6 +36,9 @@ METADATA_MAX_ITEMS = 100
 LABEL_TEXT_MAX = 256
 _ELLIPSIS = "…"
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]+")
+# Format (zero-width, bidirectional), control, private-use and surrogate characters.
+_HIDDEN_CATEGORIES = frozenset({"Cf", "Cc", "Co", "Cs"})
+_HANGUL_FILLERS = "\u3164\uffa0"
 
 NODE_SHAPES = frozenset({"actor", "process", "store", "security-boundary", "text-box"})
 EDGE_SHAPES = frozenset({"flow"})
@@ -57,6 +61,7 @@ def clean_metadata(entries: Iterable[tuple[str, object]]) -> list[dict[str, str]
 
     - A value that is None or blank after `str()` is omitted (TMI requires 1+ chars).
     - A key that is not 1-256 chars of `[a-zA-Z0-9_./:-]` is omitted with a warning.
+    - Hidden characters are removed; tabs and line breaks stay.
     - A value over 1024 chars is truncated, ending in an ellipsis.
     - A repeated key keeps its first value.
     - At most 100 entries are kept.
@@ -66,7 +71,7 @@ def clean_metadata(entries: Iterable[tuple[str, object]]) -> list[dict[str, str]
     for key, value in entries:
         if value is None:
             continue
-        text = str(value)
+        text = _strip_hidden(str(value))
         if not text.strip():
             continue
         if (
@@ -87,6 +92,20 @@ def clean_metadata(entries: Iterable[tuple[str, object]]) -> list[dict[str, str]
     return result
 
 
+def _strip_hidden(text: str) -> str:
+    """Drop characters that render as nothing or reorder text; tabs and line
+    breaks stay."""
+    return "".join(
+        c
+        for c in text
+        if c in "\t\n\r"
+        or (
+            unicodedata.category(c) not in _HIDDEN_CATEGORIES
+            and c not in _HANGUL_FILLERS
+        )
+    )
+
+
 def _truncate(text: str, limit: int) -> str:
     if len(text) <= limit:
         return text
@@ -94,13 +113,13 @@ def _truncate(text: str, limit: int) -> str:
 
 
 def clean_text(value: object, limit: int = LABEL_TEXT_MAX) -> str:
-    """Make LLM-supplied label text fit TMI's label schema (`^[^\\x00-\\x1F]*$`,
-    at most 256 chars): None becomes "", control-character runs become one
-    space, the ends are stripped, and over-long text is truncated with an
-    ellipsis."""
+    """Make LLM-supplied label text fit TMI's label schema (no control
+    characters, at most 256 chars): None becomes "", control-character runs
+    become one space, hidden characters are removed, the ends are stripped, and
+    over-long text is truncated with an ellipsis."""
     if value is None:
         return ""
-    return _truncate(_CONTROL.sub(" ", str(value)).strip(), limit)
+    return _truncate(_strip_hidden(_CONTROL.sub(" ", str(value))).strip(), limit)
 
 
 @cache

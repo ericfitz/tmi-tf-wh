@@ -50,18 +50,6 @@ class DFDBuilder:
         "actor": "actor",
     }
 
-    # Z-index ranges for different element types
-    Z_INDEX: ClassVar[dict[str, int]] = {
-        "boundary_base": 1,
-        "boundary_increment": 1,
-        "gateway": 10,
-        "compute": 11,
-        "service": 11,
-        "storage": 11,
-        "actor": 11,
-        "edge": 20,
-    }
-
     # Minimum dimensions per OpenAPI spec
     MIN_WIDTH = 40
     MIN_HEIGHT = 30
@@ -243,8 +231,7 @@ class DFDBuilder:
         boundaries.sort(key=lambda c: self._get_depth(c["id"]))
 
         for component in boundaries:
-            z_index = self._calculate_boundary_z_index(component)
-            cell = self._create_node_cell(component, z_index)
+            cell = self._create_node_cell(component)
             self.cells.append(cell)
             self.component_cells[component["id"]] = cell
 
@@ -253,8 +240,7 @@ class DFDBuilder:
         nodes = [c for c in self._components if c["type"] in self.LEAF_TYPES]
 
         for component in nodes:
-            z_index = self.Z_INDEX.get(component["type"], 11)
-            cell = self._create_node_cell(component, z_index)
+            cell = self._create_node_cell(component)
 
             # Add ports for all connectable leaf nodes
             cell["ports"] = self._create_ports()
@@ -262,15 +248,12 @@ class DFDBuilder:
             self.cells.append(cell)
             self.component_cells[component["id"]] = cell
 
-    def _create_node_cell(
-        self, component: dict[str, Any], z_index: int
-    ) -> dict[str, Any]:
+    def _create_node_cell(self, component: dict[str, Any]) -> dict[str, Any]:
         """
         Create a single node cell.
 
         Args:
             component: Component data dictionary
-            z_index: Z-index for rendering order
 
         Returns:
             Node cell in X6 format
@@ -290,7 +273,6 @@ class DFDBuilder:
             "y": 0,  # Will be set by layout algorithm
             "width": width,
             "height": height,
-            "zIndex": z_index,
             "attrs": {
                 "text": {"text": component["name"]},
             },
@@ -598,7 +580,6 @@ class DFDBuilder:
             "shape": "flow",
             "source": source_dict,
             "target": target_dict,
-            "zIndex": self.Z_INDEX["edge"],
             "attrs": {
                 "line": {
                     "stroke": "#333333",
@@ -643,21 +624,6 @@ class DFDBuilder:
                 {"id": "right", "group": "right"},
             ],
         }
-
-    def _calculate_boundary_z_index(self, component: dict[str, Any]) -> int:
-        """
-        Calculate z-index for a boundary component based on nesting depth.
-
-        Args:
-            component: Component dictionary
-
-        Returns:
-            Z-index value
-        """
-        depth = self._get_depth(component["id"])
-        return self.Z_INDEX["boundary_base"] + (
-            depth * self.Z_INDEX["boundary_increment"]
-        )
 
     def _get_depth(self, component_id: str) -> int:
         """

@@ -84,10 +84,7 @@ def render_svg(cells: list[dict[str, Any]]) -> str:
             '<path d="M 0 0 L 10 5 L 0 10 z" fill="#333"/></marker></defs>'
         ),
     ]
-    boundaries = sorted(
-        (c for c in nodes.values() if "ports" not in c),
-        key=lambda c: c.get("zIndex", 0),
-    )
+    boundaries = [c for c in nodes.values() if "ports" not in c]
     for c in boundaries:
         out.append(
             f'<rect x="{c["x"]}" y="{c["y"]}" width="{c["width"]}" height="{c["height"]}"'

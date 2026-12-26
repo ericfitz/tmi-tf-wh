@@ -113,6 +113,13 @@ class TestCleanMetadata:
     def test_repeated_key_keeps_first(self):
         assert clean_metadata([("k", "1"), ("k", "2")]) == [{"key": "k", "value": "1"}]
 
+    def test_hidden_characters_removed_and_line_breaks_kept(self):
+        [entry] = clean_metadata([("d", "a\u200b\u202eb\x07\nc\ufeff")])
+        assert entry["value"] == "ab\nc"
+
+    def test_value_of_only_hidden_characters_omitted(self):
+        assert clean_metadata([("d", "\u200b\u2066")]) == []
+
     def test_caps_entry_count(self):
         out = clean_metadata((f"k{i}", "v") for i in range(250))
         assert len(out) == METADATA_MAX_ITEMS
@@ -137,6 +144,9 @@ class TestCleanText:
     def test_non_ascii_kept(self):
         assert clean_text("Ünïcödé") == "Ünïcödé"
 
+    def test_hidden_characters_removed(self):
+        assert clean_text("\u202eWeb\u200b Ser\u2069ver\u3164\ue000") == "Web Server"
+
     def test_truncated_with_ellipsis(self):
         out = clean_text("y" * 300)
         assert len(out) == 256 and out.endswith("…")
@@ -158,7 +168,7 @@ class TestValidateCells:
         assert _problems(cells) == ["cells[3].data._metadata[1].value: minLength"]
 
     def test_control_character_label_rejected(self, cells):
-        cells[1]["attrs"] = {"text": {"text": "a\nb"}}
+        cells[1]["attrs"] = {"text": {"text": "a\tb"}}
         assert _problems(cells) == ["cells[1].attrs.text.text: pattern"]
 
     def test_bad_metadata_key_rejected(self, cells):

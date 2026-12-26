@@ -106,29 +106,25 @@ class TestComponentTypes:
     """Test that each component type produces correct cell properties."""
 
     @pytest.mark.parametrize(
-        "comp_type,expected_shape,expected_z",
+        "comp_type,expected_shape",
         [
-            ("tenant", "security-boundary", None),  # z is depth-based
-            ("container", "security-boundary", None),
-            ("network", "security-boundary", None),
-            ("gateway", "process", 10),
-            ("compute", "process", 11),
-            ("service", "process", 11),
-            ("storage", "store", 11),
-            ("actor", "actor", 11),
+            ("tenant", "security-boundary"),
+            ("container", "security-boundary"),
+            ("network", "security-boundary"),
+            ("gateway", "process"),
+            ("compute", "process"),
+            ("service", "process"),
+            ("storage", "store"),
+            ("actor", "actor"),
         ],
     )
-    def test_shape_and_zindex(
-        self, comp_type: str, expected_shape: str, expected_z: int | None
-    ):
+    def test_shape(self, comp_type: str, expected_shape: str):
         components = [make_component("c1", "Test", comp_type)]
         builder = DFDBuilder(components, [])
         cells = builder.build_cells()
 
         cell = get_cell(cells, "c1")
         assert cell["shape"] == expected_shape
-        if expected_z is not None:
-            assert cell["zIndex"] == expected_z
 
     @pytest.mark.parametrize(
         "comp_type",
@@ -225,11 +221,12 @@ class TestParentChild:
         # Tenant has no parent
         assert "parent" not in t_cell
 
-    def test_boundary_z_index_increases_with_depth(self):
+    def test_parents_precede_children_in_cell_order(self):
+        """List order is the only layering hint the cells carry."""
         components = [
-            make_component("t1", "Tenant", "tenant"),
-            make_component("n1", "VPC", "network", parent_id="t1"),
             make_component("n2", "Subnet", "network", parent_id="n1"),
+            make_component("n1", "VPC", "network", parent_id="t1"),
+            make_component("t1", "Tenant", "tenant"),
         ]
         builder = DFDBuilder(components, [])
         cells = builder.build_cells()
@@ -238,7 +235,7 @@ class TestParentChild:
         n1_cell = get_cell(cells, "n1")
         n2_cell = get_cell(cells, "n2")
 
-        assert t_cell["zIndex"] < n1_cell["zIndex"] < n2_cell["zIndex"]
+        assert cells == [t_cell, n1_cell, n2_cell]
 
 
 # --- Tests: Edge creation ---
