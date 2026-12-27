@@ -14,6 +14,7 @@ values: cell text is LLM-derived and must not reach notes or logs verbatim.
 
 from __future__ import annotations
 
+import html
 import json
 import logging
 import re
@@ -39,6 +40,21 @@ _CONTROL = re.compile(r"[\x00-\x1f\x7f]+")
 # Format (zero-width, bidirectional), control, private-use and surrogate characters.
 _HIDDEN_CATEGORIES = frozenset({"Cf", "Cc", "Co", "Cs"})
 _HANGUL_FILLERS = "\u3164\uffa0"
+# Read at most this much of a value; also under Python's 4300-digit limit for
+# converting a numeric entity.
+_PLAIN_TEXT_INPUT_MAX = 4 * METADATA_VALUE_MAX
+# Template and markup syntax -> plain text, applied in this order.
+_PLAIN_TEXT_RULES = (
+    (re.compile(r"\r\n?"), "\n"),
+    (re.compile(r"[$#]\{([^{}]*)\}"), r"\1"),  # ${var.x} -> var.x
+    # Nested or unclosed ${; the lookbehind keeps long runs of $ linear.
+    (re.compile(r"(?<![$#])[$#]+(?=\{)"), ""),
+    (re.compile(r"\{(?=\{)"), "{ "),
+    (re.compile(r"\}(?=\})"), "} "),
+    (re.compile(r"<(?=[\w/!?%])"), "< "),  # <script>, <%
+    (re.compile(r"%(?=>)"), "% "),
+    (re.compile(r"(?i)(javascript)(?=:)"), r"\1 "),
+)
 
 NODE_SHAPES = frozenset({"actor", "process", "store", "security-boundary", "text-box"})
 EDGE_SHAPES = frozenset({"flow"})
@@ -62,6 +78,7 @@ def clean_metadata(entries: Iterable[tuple[str, object]]) -> list[dict[str, str]
     - A value that is None or blank after `str()` is omitted (TMI requires 1+ chars).
     - A key that is not 1-256 chars of `[a-zA-Z0-9_./:-]` is omitted with a warning.
     - Hidden characters are removed; tabs and line breaks stay.
+    - Template syntax and markup become plain text (`_plain_text`).
     - A value over 1024 chars is truncated, ending in an ellipsis.
     - A repeated key keeps its first value.
     - At most 100 entries are kept.
@@ -71,7 +88,7 @@ def clean_metadata(entries: Iterable[tuple[str, object]]) -> list[dict[str, str]
     for key, value in entries:
         if value is None:
             continue
-        text = _strip_hidden(str(value))
+        text = _plain_text(str(value))
         if not text.strip():
             continue
         if (
@@ -104,6 +121,25 @@ def _strip_hidden(text: str) -> str:
             and c not in _HANGUL_FILLERS
         )
     )
+
+
+def _plain_text(text: str) -> str:
+    """Rewrite template syntax and markup as readable plain text (#120).
+
+    Terraform's `${var.x}` becomes `var.x`; other sequences are split by a space.
+    HTML entities are decoded first, since an encoded form is not accepted either.
+    Repeats until nothing changes, so one rewrite cannot expose another. A value
+    that does not settle is deliberately layered input and becomes "".
+    """
+    text = text[:_PLAIN_TEXT_INPUT_MAX]
+    for _ in range(10):
+        before = text
+        text = _strip_hidden(html.unescape(text))
+        for pattern, replacement in _PLAIN_TEXT_RULES:
+            text = pattern.sub(replacement, text)
+        if text == before:
+            return text
+    return ""
 
 
 def _truncate(text: str, limit: int) -> str:

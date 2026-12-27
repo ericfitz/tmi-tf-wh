@@ -120,6 +120,40 @@ class TestCleanMetadata:
     def test_value_of_only_hidden_characters_omitted(self):
         assert clean_metadata([("d", "\u200b\u2066")]) == []
 
+    @pytest.mark.parametrize(
+        ("value", "expected"),
+        [
+            ("bucket ${var.env}-logs", "bucket var.env-logs"),
+            ('${join("-", [${var.a}, "b"])}', '{join("-", [var.a, "b"])}'),
+            ("$${literal} and #{x}", "$literal and x"),
+            ("unclosed ${var.a", "unclosed {var.a"),
+            ("{{ .Values.x }}", "{ { .Values.x } }"),
+            ('{"a":{"b":{}}}', '{"a":{"b":{} } }'),
+            ("<%= x %>", "< %= x % >"),
+            ("${{ github.sha }}", "{ { github.sha } }"),
+            ("run <script>x</script>", "run < script>x< /script>"),
+            ("JavaScript:alert(1)", "JavaScript :alert(1)"),
+            ("&#36;{var.a} &amp;lt;b>", "var.a < b>"),
+            ("$\u200b{var.a} $&#x200b;{var.b}", "var.a var.b"),
+            ("cpu <80%; on_failure = x", "cpu < 80%; on_failure = x"),
+            ("a\r\nb $\r{x} &#13;", "a\nb $\n{x} \n"),
+            ("cost < 5 && a -> b, $5 #3 {x}", "cost < 5 && a -> b, $5 #3 {x}"),
+        ],
+    )
+    def test_template_syntax_and_markup_become_plain_text(self, value, expected):
+        """#120: one such value cost the whole diagram."""
+        assert clean_metadata([("d", value)]) == [{"key": "d", "value": expected}]
+
+    @pytest.mark.parametrize(
+        "value", ["&" + "amp;" * 12 + "#36;{x}", "&" + "amp;" * 5000 + "#36;{x}"]
+    )
+    def test_value_that_does_not_settle_is_omitted(self, value):
+        assert clean_metadata([("d", value)]) == []
+
+    def test_huge_numeric_entity_does_not_raise(self):
+        [entry] = clean_metadata([("d", "a &#" + "9" * 5000 + ";")])
+        assert entry["value"].startswith("a ")
+
     def test_caps_entry_count(self):
         out = clean_metadata((f"k{i}", "v") for i in range(250))
         assert len(out) == METADATA_MAX_ITEMS
